@@ -724,11 +724,15 @@ input,select,textarea{width:100%;min-height:44px;border:1px solid var(--line);bo
 .tag.cur{background:#1463d8;color:#fff;border-color:#fff}
 .ask{color:#16211d;font:15px/1.35 system-ui}.ask b,.ask span{display:block}.ask b{font-size:17px}.ask .btn{width:100%;margin-top:10px;background:#0b6b50;color:#fff;border-color:#0b6b50}
 #bCar{width:100%;margin-top:8px;text-align:left}
-#lez{display:grid;gap:6px;margin-top:8px}#lez[hidden]{display:none}
+#lez{display:grid;gap:6px;margin-top:8px}#when{margin-top:8px}#lez[hidden],#when[hidden]{display:none}
 .z{border-left:4px solid var(--warn);background:var(--card);border-radius:0 8px 8px 0;padding:8px 12px;font-size:15px}.z b,.z span{display:block}.z.late{border-color:var(--bad)}.z.late span{color:var(--bad);font-weight:600}.z.ok{border-color:var(--acc)}
 .car{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}.car .chk{flex:1;min-width:0;margin:0;padding:8px 0}.car .chk input{border-radius:50%}.nm small{display:block;color:var(--mute);font-size:14px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.late{color:var(--bad)}#carErr:empty{display:none}#carErr{margin-top:10px}
 .take{display:block;margin:6px 0;border-color:var(--acc);color:var(--acc);font-weight:600}
+.leaflet-layer.dark{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.88)}
+.leaflet-control-layers{color:#16211d;font:15px/1.3 system-ui;border-radius:10px!important}.leaflet-control-layers label{margin:0;color:#16211d;font-size:15px}.leaflet-control-layers-base label>span{display:flex;align-items:center;gap:8px;min-height:40px;margin:0}
+.leaflet-control-layers-selector{width:20px;height:20px;min-height:0;margin:0!important;top:0!important;flex:none}
+.leaflet-control-layers-toggle{background:none!important;display:grid;place-items:center;width:44px!important;height:44px!important}.leaflet-control-layers-toggle::before{content:'';width:24px;height:24px;background:#33413b;-webkit-mask:var(--ly) center/contain no-repeat;mask:var(--ly) center/contain no-repeat;--ly:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 1 8.500l11 6.500 11-6.500zM3.500 12.500 1 14l11 6.500L23 14l-2.500-1.500L12 17.500z'/%3E%3C/svg%3E")}
 #legend{color:var(--mute);font-size:14px;margin-top:12px}
 #tot{margin:10px 0 0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 12px;font-variant-numeric:tabular-nums}
 #tot[hidden]{display:none}
@@ -760,6 +764,7 @@ label>*{margin-top:4px;color:var(--ink)}
   <div id="sum" aria-live="polite"></div>
   <div id="msg" role="alert"></div>
   <button class="btn" id="bCar"></button>
+  <div id="when" hidden></div>
   <div id="lez" hidden></div>
   <div id="ed">
   <div id="edh" hidden></div>
@@ -943,7 +948,16 @@ async function geocode(label){
 /* карта */
 const map=L.map('map',{zoomControl:false}).setView([51.2,10.4],5);
 L.control.zoom({position:'topright'}).addTo(map);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, зони © <a href="https://www.govdata.de/dl-de/by-2-0">UBA</a>'}).addTo(map);
+const OSM_A='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',UBA_A=', зони © <a href="https://www.govdata.de/dl-de/by-2-0">UBA</a>',
+  CC='<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>',
+  osmTiles=o=>L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:OSM_A+UBA_A,...o}),
+  deTiles=t=>L.tileLayer('https://sgx.geodatenzentrum.de/wmts_basemapde/tile/1.0.0/de_basemapde_web_raster_'+t+'/default/GLOBAL_WEBMERCATOR/{z}/{y}/{x}.png',{maxZoom:19,maxNativeZoom:18,attribution:'© <a href="https://basemap.de">basemap.de</a> / BKG, '+CC+UBA_A});
+/* вигляд карти: назва -> шар */
+const BASES={'Стандартна':osmTiles({}),'Світла (Німеччина)':deTiles('grau'),'Кольорова (Німеччина)':deTiles('farbe'),'Темна':osmTiles({className:'dark'}),
+  'Аерофото (лише Баварія)':L.tileLayer('https://wmtsod1.bayernwolke.de/wmts/by_dop/smerc/{z}/{x}/{y}',{maxZoom:19,attribution:'© Bayerische Vermessungsverwaltung, '+CC+UBA_A})};
+(BASES[cfg.base]||BASES['Стандартна']).addTo(map);
+L.control.layers(BASES,null,{position:'topleft'}).addTo(map);
+map.on('baselayerchange',e=>{cfg.base=e.name;store.set('cfg',cfg)});
 const layer=L.layerGroup().addTo(map);
 new ResizeObserver(()=>map.invalidateSize()).observe($('map'));
 /* підписи часу й кілометрів; ті, що налізли б одна на одну, ховаємо до наближення карти */
@@ -990,8 +1004,8 @@ const dur=s=>{const m=Math.round(s/60);return m<60?m+' хв':Math.floor(m/60)+' 
 const km=m=>(m/1000).toFixed(m<10000?1:0).replace('.',',')+' км';
 const gAvoid=()=>{const a=[cfg.noToll&&'tolls',cfg.noHw&&'highways'].filter(Boolean);return a.length?'&avoid='+a.join('%2C'):''};
 function depMin(){if(cfg.dep){const[h,m]=cfg.dep.split(':');return+h*60+ +m}const d=new Date();return d.getHours()*60+d.getMinutes()}
-/* домовлений час у хвилинах; якщо він на 8+ годин раніше за виїзд, це вже наступний день */
-function planMin(t,dep){const[h,m]=t.split(':'),a=+h*60+ +m;return a<dep-480?a+1440:a}
+/* домовлений час у хвилинах; якщо він задовго до виїзду (8 год, а коли виїзд не вказано, 1 год), це вже наступний день */
+function planMin(t,dep){const[h,m]=t.split(':'),a=+h*60+ +m;return a<dep-(cfg.dep||begun()?480:60)?a+1440:a}
 const mins=m=>dur(m*60);
 const clock=m=>{m=Math.round(m);const d=Math.floor(m/1440);m%=1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+(d?' (+'+d+' дн)':'')};
 
@@ -1029,6 +1043,21 @@ function zoneRule(name){
 }
 const zoneLayer=L.layerGroup().addTo(map);
 ZONES.forEach(z=>z.ps.forEach(p=>L.polygon(p.r.map(q=>q.map(c=>[c[1],c[0]])),{color:'#2e8b3d',weight:1.5,opacity:.6,dashArray:'5 5',fillOpacity:.07,interactive:false}).addTo(zoneLayer)));
+function showWhen(){
+  const b=$('when'),v=visited();b.textContent='';b.hidden=true;
+  if(!route||!stops.slice(v).some(s=>s.t))return;
+  const org=stops[v-1],dep=begun()?hm(org.at):depMin();let L=Infinity,late=false,t=dep;
+  for(let i=v;i<stops.length;i++){t+=route.legs[i-1].duration/60;if(stops[i].t){const a=planMin(stops[i].t,dep);if(Math.round(t-a)>0)late=true;t=Math.max(t,a)}t+=cfg.svc}
+  for(let i=stops.length-1;i>=v;i--){if(stops[i].t)L=Math.min(L,planMin(stops[i].t,dep));L-=route.legs[i-1].duration/60;if(i>v)L-=cfg.svc}
+  L=Math.floor(L);const at=m=>clock(((m%1440)+1440)%1440)+(m<0?' напередодні':m>=1440?' наступного дня':'');
+  const row=el('div','z '+(late?'late':'ok'));
+  row.append(el('b',0,begun()?(late?'На всі домовлені години вже не встигаєш':'Встигаєш на всі домовлені години'):(late?'Щоб устигнути всюди, виїзд потрібен до ':'Виїжджай не пізніше ')+at(L)));
+  if(!begun()){row.append(el('span',0,'За цим порядком адрес, без запасу на затори'));
+    const g=L-15,h=clock(((g%1440)+1440)%1440);
+    if(cfg.dep!==h){const x=el('button','btn take','Поставити виїзд о '+h+', запас 15 хв');x.onclick=()=>{cfg.dep=h;$('dep').value=h;store.set('cfg',cfg);render();drawMap(false)};row.append(x)}}
+  if(late&&stops.length-v>1){const x=el('button','btn take','Переставити адреси, щоб устигнути');x.onclick=()=>$('bOpt').click();row.append(x)}
+  b.append(row);b.hidden=false;
+}
 function showZones(){
   const b=$('lez');b.textContent='';if(!stops.length){b.hidden=true;return}
   const v=visited(),pts=path();
@@ -1091,7 +1120,7 @@ function render(){
     ok.onclick=()=>setDone(s.id,!was||!!s.go);if(s.here)ok.style.visibility='hidden';
     li.append(d,tx,ok,n,x);ul.append(li);
   });
-  totals();showZones();$('legend').hidden=!stops.length;
+  totals();showZones();showWhen();$('legend').hidden=!stops.length;
   $('empty').hidden=stops.length>1;
   $('bOpt').disabled=stops.length-v<2;$('bGeo').textContent=begun()?'Я зараз тут':'Я тут = старт';$('bReset').hidden=!begun();
   const sm=$('sum');sm.textContent='';
@@ -1342,12 +1371,44 @@ function best(D,mode){
   }}
   return o;
 }
+/* Порядок з домовленими годинами: спершу найменше спізнення, потім найкоротша дорога, потім менше чекання.
+   T хвилини, C ціна дороги (секунди або метри), W домовлений час або null */
+function bestTimed(T,C,W,dep,svc,mode){
+  const n=T.length,ret=mode==='back',fix=mode==='last',R=5; /* 5 хв запасу */
+  const go=(st,i,j)=>{let t=st.t+T[i][j],c=st.c+C[i][j];const a=W[j];if(a!=null){c+=Math.max(0,t+R-a)*1e6+Math.max(0,a-t)*20;t=Math.max(t,a)}return{t:t+svc,c}};
+  const cost=o=>{let st={t:dep,c:0};for(let i=1;i<o.length;i++)st=go(st,o[i-1],o[i]);return st.c+(ret?C[o[n-1]][0]:0)};
+  const hi=fix?n-1:n,mid=[];for(let i=1;i<hi;i++)mid.push(i);
+  const improve=o=>{let c=cost(o),on=true;while(on){on=false;for(let i=1;i<hi;i++)for(let j=1;j<hi;j++){if(i===j)continue;
+    const a=o.slice(),[x]=a.splice(i,1);a.splice(j,0,x);const t=[a],b=o.slice();[b[i],b[j]]=[b[j],b[i]];t.push(b);if(i<j)t.push([...o.slice(0,i),...o.slice(i,j+1).reverse(),...o.slice(j+1)]);
+    for(const z of t){const v=cost(z);if(v<c-1e-6){o=z;c=v;on=true}}}}return[o,c]};
+  const tail=fix?[n-1]:[],byTime=mid.slice().sort((a,b)=>(W[a]??1e9)-(W[b]??1e9));
+  let[o,c]=improve([0,...mid,...tail]);const[o2,c2]=improve([0,...byTime,...tail]);if(c2<c){o=o2;c=c2}
+  /* повний перебір з відсіканням; для довгих списків обмежений часом */
+  const end=performance.now()+1500;let steps=0,stop=false;
+  const dfs=(p,left,st)=>{
+    if(stop||st.c>=c)return;if(!(++steps&4095)&&performance.now()>end){stop=true;return}
+    if(!left.length){let f=st;if(fix)f=go(st,p[p.length-1],n-1);const q=fix?[...p,n-1]:p,v=f.c+(ret?C[q[q.length-1]][0]:0);if(v<c-1e-6){c=v;o=q}return}
+    const l=p[p.length-1];left.slice().sort((a,b)=>C[l][a]-C[l][b]).forEach(x=>dfs([...p,x],left.filter(y=>y!==x),go(st,l,x)));
+  };
+  dfs([0],mid,{t:dep,c:0});return o;
+}
+/* що вийде з цим порядком: спізнення та дорога у хвилинах */
+function trip(o,T,W,dep,svc,ret){let t=dep,late=0,n=0,drive=0;for(let i=1;i<o.length;i++){const d=T[o[i-1]][o[i]],a=W[o[i]];drive+=d;t+=d;if(a!=null){if(t-a>=.5){late+=t-a;n++}t=Math.max(t,a)}t+=svc}if(ret)drive+=T[o[o.length-1]][0];return{late,n,drive}}
 $('bOpt').onclick=async()=>{
   const b=$('bOpt'),all=stops.slice(),v=visited(),home=v>1&&cfg.end==='back',snap=all.slice(v-1).concat(home?[all[0]]:[]),mode=home?'last':cfg.end,byKm=cfg.opt==='dist';b.disabled=true;b.textContent='Рахую…';
   try{
-    const mx=special()?await valhalla('sources_to_targets',{sources:snap.map(ll),targets:snap.map(ll),units:'kilometers'}).then(z=>z.sources_to_targets.map(q=>q.map(c=>c.time==null?null:byKm?c.distance*1000:c.time))).catch(()=>null):null;
-    const j=mx?{durations:mx,distances:mx}:await osrm('/table/v1/driving/'+snap.map(s=>s.lon+','+s.lat).join(';')+'?annotations='+(byKm?'distance':'duration'));
+    const vm=special()?await valhalla('sources_to_targets',{sources:snap.map(ll),targets:snap.map(ll),units:'kilometers'}).then(z=>z.sources_to_targets).catch(()=>null):null;
+    const j=vm?{durations:vm.map(q=>q.map(c=>c.time)),distances:vm.map(q=>q.map(c=>c.distance==null?null:c.distance*1000))}:await osrm('/table/v1/driving/'+snap.map(s=>s.lon+','+s.lat).join(';')+'?annotations=duration,distance');
     if(all.length!==stops.length||all.some((s,i)=>s!==stops[i]))toast('Список змінився, натисни ще раз');
+    else if(snap.some((s,i)=>i&&s.t&&!(home&&i===snap.length-1))){
+      const big=v=>v==null?1e9:v,T=j.durations.map(q=>q.map(v=>big(v)/60)),C=(byKm?j.distances:j.durations).map(q=>q.map(big));
+      const dep=begun()?hm(snap[0].at):depMin(),W=snap.map((s,i)=>i&&s.t&&!(home&&i===snap.length-1)?planMin(s.t,dep):null),ret=mode==='back';
+      const o=bestTimed(T,C,W,dep,cfg.svc,mode),was=trip(snap.map((_,i)=>i),T,W,dep,cfg.svc,ret),now=trip(o,T,W,dep,cfg.svc,ret);
+      const fail=now.n?'Усюди встигнути не вийде, спізнення: '+now.n+' '+(now.n===1?'адреса':now.n<5?'адреси':'адрес'):'';
+      if(o.every((k,i)=>k===i))toast(fail?fail+'. Кращого порядку немає, виїдь раніше':'Порядок уже найкращий, усюди встигаєш');
+      else{const d=Math.round(now.drive-was.drive);undoable((fail||'Встигаєш на всі домовлені години')+(d?'. Дорога '+(d<0?'коротша':'довша')+' на '+dur(Math.abs(d)*60):''));
+        stops=all.slice(0,v-1).concat((home?o.slice(0,-1):o).map(i=>snap[i]));changed()}
+    }
     else{const D=(byKm?j.distances:j.durations).map(r=>r.map(v=>v==null?1e9:v)),o=best(D,mode);
       const len=a=>a.slice(1).reduce((c,k,i)=>c+D[a[i]][k],0)+(mode==='back'?D[a[a.length-1]][0]:0);
       const save=len(snap.map((_,i)=>i))-len(o);

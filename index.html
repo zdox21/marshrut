@@ -699,6 +699,21 @@ input,select,textarea{width:100%;min-height:44px;border:1px solid var(--line);bo
 #list{list-style:none;margin:12px 0 0;padding:0}
 #list li{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:6px;padding-right:4px}
 .drag{touch-action:none;cursor:grab;display:flex;align-items:center;gap:8px;padding:12px 4px 12px 10px;align-self:stretch;color:var(--mute);user-select:none;-webkit-user-select:none}
+.nb{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:30px}
+.in{font-size:14px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1}
+#ed.on{position:sticky;top:-12px;z-index:6;background:var(--card);border:2px solid #e07a00;border-radius:12px;padding:10px;margin-top:10px;box-shadow:0 6px 18px #0002}
+#edh{font-weight:600}
+#ed.on .search{margin-top:8px}
+#list li{cursor:pointer}
+#list li.sel{border-color:#e07a00;box-shadow:0 0 0 2px #e07a00;background:color-mix(in srgb,#e07a00 12%,var(--card))}
+#list li.sel .num{background:#e07a00;color:#fff}
+.pin.sel{background:#e07a00;transform:scale(1.4)}
+#legend{color:var(--mute);font-size:14px;margin-top:12px}
+#tot{margin:10px 0 0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 12px;font-variant-numeric:tabular-nums}
+#tot[hidden]{display:none}
+#tot div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+#tot div:first-child{border-top:0;font-weight:700}
+#tot dt,#tot dd{margin:0}#tot dd{text-align:right;white-space:nowrap}
 .num{width:26px;height:26px;border-radius:50%;background:var(--acc);color:var(--accink);display:grid;place-items:center;font-weight:700;font-size:14px;flex:none}
 .txt{flex:1;min-width:0;padding:8px 0;overflow-wrap:anywhere}
 .txt small{display:block;color:var(--mute);font-size:14px;font-variant-numeric:tabular-nums}
@@ -723,9 +738,13 @@ label>*{margin-top:4px;color:var(--ink)}
 <main id="panel">
   <div id="sum" aria-live="polite"></div>
   <div id="msg" role="alert"></div>
+  <div id="ed">
+  <div id="edh" hidden></div>
   <div class="search">
     <input id="q" type="search" placeholder="Вулиця, номер, місто" aria-label="Додати адресу" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
     <div id="sug"></div>
+  </div>
+  <div class="row" id="edb" hidden><button class="btn pri" id="edSave">Зберегти</button><button class="btn" id="edNo">Скасувати</button></div>
   </div>
   <div class="row">
     <button class="btn" id="bBulk">Вставити список</button>
@@ -735,7 +754,9 @@ label>*{margin-top:4px;color:var(--ink)}
     <label>Кожна адреса з нового рядка<textarea id="bulkT" rows="6" placeholder="Hauptstraße 5, 10827 Berlin"></textarea></label>
     <div class="row"><button class="btn pri" id="bulkGo">Додати всі</button></div>
   </div>
+  <div id="legend" hidden>У кружечку порядок їзди, № під ним: як ти вводив</div>
   <ol id="list"></ol>
+  <dl id="tot" hidden></dl>
   <div id="empty">Додай щонайменше дві адреси. Перша в списку буде стартом.</div>
   <div class="row">
     <button class="btn pri" id="bOpt">Створити найкоротший маршрут</button>
@@ -769,10 +790,12 @@ label>*{margin-top:4px;color:var(--ink)}
 'use strict';
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-let uid=Date.now();
-let stops=store.get('stops',[]);
+let busy=false,qs=0,qt,uid=Date.now();
+/* n = номер, під яким адресу ввели; у старих списків відновлюємо за id */
+function numbered(a){if(a.some(s=>s.n===undefined))[...a].sort((x,y)=>x.id-y.id).forEach((s,i)=>s.n=i+1);return a}
+let stops=numbered(store.get('stops',[]));
 let cfg=Object.assign({dep:'',svc:5,end:'any',nav:'google',opt:'time'},store.get('cfg',{}));
-let route=null, seq=0, timer;
+let route=null, seq=0, timer, sel=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* мережа */
@@ -792,14 +815,14 @@ async function photon(q,limit){
     const p=f.properties,st=p.street||(p.type==='street'?p.name:''),line=[st,p.housenumber].filter(Boolean).join(' ');
     const nm=p.name&&p.name!==st?p.name:'';
     const city=[p.postcode,p.city||p.town||p.village||p.county].filter(Boolean).join(' ');
-    return{label:[...new Set([nm,line,city].filter(Boolean))].join(', '),lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0],exact:!!p.housenumber,hn:p.housenumber||'',zip:p.postcode||''};
+    return{label:[...new Set([nm,line,city].filter(Boolean))].join(', '),lat:f.geometry.coordinates[1],lon:f.geometry.coordinates[0],exact:!!p.housenumber,hn:p.housenumber||'',city:p.city||p.town||p.village||'',zip:p.postcode||''};
   });
 }
 async function nominatim(q){
   const j=await getJSON('https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&countrycodes=de&accept-language=de&q='+encodeURIComponent(q));
   if(!j[0])return null;
   const a=j[0].address||{};
-  return{lat:+j[0].lat,lon:+j[0].lon,exact:!!a.house_number,hn:a.house_number||'',zip:a.postcode||''};
+  return{lat:+j[0].lat,lon:+j[0].lon,exact:!!a.house_number,hn:a.house_number||'',city:a.city||a.town||a.village||a.municipality||'',zip:a.postcode||''};
 }
 const norm=s=>s.toLowerCase().replace(/\s/g,'');
 /* чи збігаються номер будинку та індекс із тим, що написано */
@@ -811,7 +834,9 @@ function good(q,r){
   if(/\d/.test(rest))return r.exact&&norm(rest).includes(norm(r.hn));
   return true;
 }
-async function geocode(q){
+async function geocode(label){
+  /* прибираємо примітки на кшталт «und bei X klingeln», у списку текст лишається повним */
+  const q=label.replace(/[\s,(]+(und\s+)?bei\s.*klingeln.*$/i,'').replace(/(\d+\s?[a-z]?)\s+in\s+/i,'$1, ');
   let r=null,fail=0;
   try{r=(await photon(q,1))[0]||null}catch(e){fail++}
   if(!good(q,r)){
@@ -819,7 +844,7 @@ async function geocode(q){
     try{const n=await nominatim(q);if(n&&(good(q,n)||!r))r=n}catch(e){fail++}
   }
   if(!r&&fail===2)throw Error('net');
-  return r&&{label:q,lat:r.lat,lon:r.lon,warn:!good(q,r)};
+  return r&&{label,city:r.city||'',lat:r.lat,lon:r.lon,warn:!good(q,r)};
 }
 
 /* карта */
@@ -831,7 +856,7 @@ new ResizeObserver(()=>map.invalidateSize()).observe($('map'));
 function drawMap(fit){
   layer.clearLayers();
   if(route)L.polyline(route.line,{color:'#1463d8',weight:5,opacity:.8}).addTo(layer);
-  stops.forEach((s,i)=>L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',html:'<div class="pin">'+(i+1)+'</div>',iconSize:[28,28]})}).bindPopup(document.createTextNode(s.label).textContent.replace(/[<>&]/g,'')).addTo(layer));
+  stops.forEach((s,i)=>L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',html:'<div class="pin'+(s.id===sel?' sel':'')+'">'+(i+1)+'</div>',iconSize:[28,28]}),title:s.label,zIndexOffset:s.id===sel?1000:0}).on('click',()=>{if(s.id!==sel)select(s.id);const l=document.querySelector('#list li.sel');l&&l.scrollIntoView({block:'center'})}).addTo(layer));
   if(fit&&stops.length)map.fitBounds(L.latLngBounds(route?route.line:stops.map(s=>[s.lat,s.lon])).pad(.08),{maxZoom:15});
 }
 
@@ -841,19 +866,30 @@ const km=m=>(m/1000).toFixed(m<10000?1:0).replace('.',',')+' км';
 function depMin(){if(cfg.dep){const[h,m]=cfg.dep.split(':');return+h*60+ +m}const d=new Date();return d.getHours()*60+d.getMinutes()}
 const clock=m=>{m=Math.round(m);const d=Math.floor(m/1440);m%=1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+(d?' (+'+d+' дн)':'')};
 
+const cityOf=s=>s.city||((s.label.match(/\b\d{5}\s+([^,\d]+)/)||[])[1]||'').trim();
+function totals(){
+  const b=$('tot');b.textContent='';b.hidden=!route;if(!route)return;
+  const row=(n,d,t)=>{const r=el('div');r.append(el('dt',0,n),el('dd',0,km(d)+' · '+dur(t)));b.append(r)};
+  row('Усього від старту',route.distance,route.duration);
+  const c=cityOf(stops[0]);if(!c)return;
+  const pts=stops.concat(cfg.end==='back'?[stops[0]]:[]);let d=0,t=0;
+  route.legs.forEach((g,i)=>{if([pts[i],pts[i+1]].every(s=>cityOf(s).toLowerCase()===c.toLowerCase())){d+=g.distance;t+=g.duration}});
+  row('У місті '+c,d,t);if(route.distance-d>50)row('Поза містом',route.distance-d,route.duration-t);
+}
 const ICO={nav:'<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 3 3 10.5l7.5 3L13.500 21z"/></svg>',del:'<svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>'};
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 function render(){
   const ul=$('list');ul.textContent='';let t=depMin();
   stops.forEach((s,i)=>{
     const li=el('li');li.dataset.id=s.id;
-    const d=el('div','drag');d.append(el('span',0,'☰'),el('span','num',i+1));
+    const d=el('div','drag');const nb=el('span','nb');nb.append(el('span','num',i+1));if(s.n)nb.append(el('span','in','№'+s.n));d.append(el('span',0,'☰'),nb);
     const tx=el('div','txt',s.label);let info='';
     if(i===0)info='Старт, виїзд '+clock(t);
     else if(route){const g=route.legs[i-1];t+=g.duration/60;info='прибуття '+clock(t)+' · '+dur(g.duration)+', '+km(g.distance);t+=cfg.svc}
     if(info)tx.append(el('small',0,info));
     if(s.warn)tx.append(el('small','w','Місце приблизне, перевір на карті'));
-    tx.onclick=()=>map.setView([s.lat,s.lon],16);
+    if(s.id===sel)li.className='sel';
+    li.onclick=e=>{if(!e.target.closest('a,button'))select(s.id===sel?null:s.id)};
     const n=el('a','ic');n.innerHTML=ICO.nav;n.setAttribute('aria-label','Навігація сюди');n.target='_blank';n.rel='noopener';
     const p=s.lat+','+s.lon;
     n.href=cfg.nav==='apple'?'https://maps.apple.com/?dirflg=d&daddr='+p:'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination='+p;
@@ -861,6 +897,7 @@ function render(){
     x.onclick=()=>{undoable('Адресу видалено');stops=stops.filter(o=>o.id!==s.id);changed()};
     li.append(d,tx,n,x);ul.append(li);
   });
+  totals();$('legend').hidden=!stops.length;
   $('empty').hidden=stops.length>1;
   $('bOpt').disabled=stops.length<3;
   const sm=$('sum');sm.textContent='';
@@ -880,7 +917,37 @@ function render(){
       a.href='https://www.google.com/maps/dir/?api=1&travelmode=driving&origin='+f(c[0])+'&destination='+f(c[c.length-1])+(w?'&waypoints='+encodeURIComponent(w):'');g.append(a)});
   }
 }
+/* вибір адреси: підсвітка + редагування вгорі */
+function edUI(){
+  const i=stops.findIndex(s=>s.id===sel),on=i>=0;if(!on)sel=null;
+  $('ed').classList.toggle('on',on);$('edh').hidden=$('edb').hidden=!on;
+  $('q').setAttribute('aria-label',on?'Змінити адресу':'Додати адресу');
+  if(on)$('edh').textContent='Редагуєш адресу '+(i+1)+(stops[i].n?' (№'+stops[i].n+')':'');
+}
+function select(id){
+  if(busy)return;
+  const was=sel;sel=id;qs++;clearTimeout(qt);$('sug').textContent='';
+  const s=stops.find(o=>o.id===id);
+  if(s)$('q').value=s.label;else if(was!==null)$('q').value='';
+  edUI();render();drawMap(!s);if(s)map.setView([s.lat,s.lon],16);
+}
+function replaceSel(r){
+  const id=sel;undoable('Адресу змінено');
+  stops=stops.map(s=>s.id===id?{id,n:s.n,label:r.label,lat:r.lat,lon:r.lon,city:r.city||'',warn:!!r.warn}:s);
+  sel=null;$('q').value='';$('sug').textContent='';qs++;changed();
+}
+async function saveSel(){
+  const v=$('q').value.trim(),id=sel;if(!v||busy)return;
+  if(v===(stops.find(s=>s.id===id)||{}).label)return select(null);
+  busy=true;qs++;clearTimeout(qt);$('sug').textContent='';$('edSave').disabled=true;toast('Шукаю адресу');
+  let r=null;try{r=await geocode(v)}catch(e){}
+  busy=false;$('edSave').disabled=false;
+  if(sel!==id)return;
+  r?replaceSel(r):toast('Адресу не знайдено, перевір написання');
+}
+$('edSave').onclick=saveSel;$('edNo').onclick=()=>select(null);
 function changed(fit=true){
+  const had=sel!==null;edUI();if(had&&sel===null)$('q').value='';
   store.set('stops',stops);route=null;$('msg').textContent='';render();drawMap(fit);
   const my=++seq;clearTimeout(timer);
   if(stops.length<2)return;
@@ -904,28 +971,31 @@ new Sortable($('list'),{handle:'.drag',animation:150,forceFallback:true,onEnd(){
 let tt;
 function toast(m,undo){const t=$('toast');t.firstChild.textContent=m;t.lastChild.hidden=!undo;t.lastChild.onclick=()=>{undo&&undo();t.hidden=true};t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,6000)}
 function undoable(m){const old=stops.slice();toast(m,()=>{stops=old;changed()})}
-function add(s,first){const o={id:++uid,label:s.label,lat:s.lat,lon:s.lon,warn:!!s.warn};first?stops.unshift(o):stops.push(o)}
+const maxN=()=>Math.max(0,...stops.map(s=>s.n||0));
+function add(s,first){const o={id:++uid,n:first?null:s.n||maxN()+1,label:s.label,lat:s.lat,lon:s.lon,city:s.city||'',warn:!!s.warn};first?stops.unshift(o):stops.push(o)}
 
 /* пошук */
-let qs=0,qt;
 $('q').oninput=()=>{
   const v=$('q').value.trim(),my=++qs;clearTimeout(qt);
   if(v.length<4){$('sug').textContent='';return}
   qt=setTimeout(async()=>{
     let r,m='Нічого не знайдено';try{r=await photon(v,5)}catch(e){r=[];m='Пошук не відповідає, спробуй ще раз'}
     if(my!==qs)return;const b=$('sug');b.textContent='';
-    r.forEach(s=>{const x=el('button',0,s.label);x.onclick=()=>{add(s);$('q').value='';b.textContent='';qs++;changed()};b.append(x)});
-    const x=el('button',0,(r.length?'Додати як написано: ':m+'. Додати як написано: ')+v);x.onclick=()=>addText([v]);b.append(x);
+    r.forEach(s=>{const x=el('button',0,s.label);x.onclick=()=>{if(sel!==null)return replaceSel(s);add(s);$('q').value='';b.textContent='';qs++;changed()};b.append(x)});
+    const x=el('button',0,(sel!==null?'Зберегти як написано: ':r.length?'Додати як написано: ':m+'. Додати як написано: ')+v);x.onclick=()=>sel!==null?saveSel():addText([v]);b.append(x);
   },350)};
-$('q').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const v=$('q').value.trim();if(v)addText([v])}};
-let busy=false;
-async function addText(lines){
-  if(busy)return;busy=true;qs++;clearTimeout(qt);$('sug').textContent='';$('bulkGo').disabled=true;const bad=[];
+$('q').onkeydown=e=>{if(e.key==='Escape'&&sel!==null){e.preventDefault();return select(null)}if(e.key==='Enter'&&sel!==null){e.preventDefault();return saveSel()}if(e.key==='Enter'){e.preventDefault();const v=$('q').value.trim();if(v)addText([v])}};
+let failed=[];
+async function addText(lines,bulk){
+  if(busy)return;busy=true;qs++;clearTimeout(qt);$('sug').textContent='';$('bulkGo').disabled=true;const bad=[],badN=[];
+  /* повторно вставлені ненайдені адреси зберігають свій номер */
+  const top=Math.max(maxN(),...failed),nums=bulk&&failed.length===lines.length?failed:lines.map((_,i)=>top+i+1);
   for(let i=0;i<lines.length;i++){
     toast('Шукаю адресу '+(i+1)+' з '+lines.length);
-    try{const r=await geocode(lines[i]);r?add(r):bad.push(lines[i])}catch(e){bad.push(lines[i])}
+    try{const r=await geocode(lines[i]);if(!r)throw 0;add({...r,n:nums[i]})}catch(e){bad.push(lines[i]);badN.push(nums[i])}
     if(i<lines.length-1)await sleep(300);
   }
+  if(bulk||bad.length)failed=badN;
   busy=false;$('bulkGo').disabled=false;
   if(lines.length===1&&!bad.length)$('q').value='';
   changed();
@@ -933,11 +1003,13 @@ async function addText(lines){
   else{$('bulkT').value='';$('bulk').hidden=true;toast('Додано: '+lines.length)}
 }
 $('bBulk').onclick=()=>{$('bulk').hidden=!$('bulk').hidden;if(!$('bulk').hidden)$('bulkT').focus()};
-$('bulkGo').onclick=()=>{const l=$('bulkT').value.split('\n').map(s=>s.trim()).filter(Boolean);if(l.length)addText(l)};
+$('bulkGo').onclick=()=>{const l=$('bulkT').value.split('\n').map(s=>s.trim()).filter(Boolean);if(l.length)addText(l,true)};
 $('bGeo').onclick=()=>{
   if(!navigator.geolocation)return toast('Геолокація недоступна');
   toast('Визначаю місце…');
-  navigator.geolocation.getCurrentPosition(p=>{add({label:'Моє місце',lat:p.coords.latitude,lon:p.coords.longitude},true);toast('Старт додано');changed()},()=>toast('Немає доступу до геолокації'),{enableHighAccuracy:true,timeout:15000})};
+  navigator.geolocation.getCurrentPosition(async p=>{const lat=p.coords.latitude,lon=p.coords.longitude;let city='';
+    try{const f=(await getJSON('https://photon.komoot.io/reverse?lang=de&lat='+lat+'&lon='+lon,5000)).features[0].properties;city=f.city||f.town||f.village||(f.type==='city'?f.name:'')||''}catch(e){}
+    add({label:'Моє місце',lat,lon,city},true);toast('Старт додано');changed()},()=>toast('Немає доступу до геолокації'),{enableHighAccuracy:true,timeout:15000})};
 
 /* оптимізація: старт фіксований */
 function best(D,mode){
@@ -979,14 +1051,14 @@ for(const k of['dep','svc','end','nav','opt']){$(k).value=cfg[k];$(k).onchange=(
 /* збережені списки */
 function lists(){const L=store.get('lists',{}),b=$('saved');b.textContent='';
   Object.keys(L).forEach(n=>{const r=el('div','row'),o=el('button','btn',n+' ('+L[n].length+')'),x=el('button','ic del');x.innerHTML=ICO.del;x.setAttribute('aria-label','Видалити список '+n);
-    o.onclick=()=>{undoable('Відкрито: '+n);stops=L[n].map(s=>({...s,id:++uid}));changed()};
+    o.onclick=()=>{undoable('Відкрито: '+n);failed=[];stops=numbered(L[n].map(s=>({...s}))).map(s=>({...s,id:++uid}));changed()};
     x.onclick=()=>{if(confirm('Видалити список «'+n+'»?')){const l=store.get('lists',{});delete l[n];store.set('lists',l);lists()}};
     r.append(o,x);b.append(r)});
   if(!Object.keys(L).length)b.append(el('div',0,'Поки порожньо'))}
 $('bSave').onclick=()=>{if(!stops.length)return toast('Список порожній');
   const n=(prompt('Назва списку',new Date().toLocaleDateString('uk-UA'))||'').trim();if(!n)return;
   const l=store.get('lists',{});if(l[n]&&!confirm('Замінити «'+n+'»?'))return;l[n]=stops;store.set('lists',l);lists();toast('Збережено')};
-$('bClear').onclick=()=>{if(stops.length){undoable('Список очищено');stops=[];changed()}};
+$('bClear').onclick=()=>{if(stops.length){undoable('Список очищено');failed=[];stops=[];changed()}};
 lists();changed();
 </script>
 </body>

@@ -738,7 +738,7 @@ label>*{margin-top:4px;color:var(--ink)}
   <ol id="list"></ol>
   <div id="empty">Додай щонайменше дві адреси. Перша в списку буде стартом.</div>
   <div class="row">
-    <button class="btn pri" id="bOpt">Оптимальний порядок</button>
+    <button class="btn pri" id="bOpt">Створити найкоротший маршрут</button>
   </div>
   <div class="row" id="gm"></div>
   <details>
@@ -746,6 +746,7 @@ label>*{margin-top:4px;color:var(--ink)}
     <label>Виїзд о<input id="dep" type="time"></label>
     <label>Хвилин на кожній зупинці<input id="svc" type="number" inputmode="numeric" min="0" max="240"></label>
     <label>Де закінчити маршрут<select id="end"><option value="any">На будь-якій адресі</option><option value="last">На останній у списку</option><option value="back">Повернутися на старт</option></select></label>
+    <label>Найкоротший маршрут рахувати за<select id="opt"><option value="time">Часом у дорозі</option><option value="dist">Кілометрами</option></select></label>
     <label>Навігація через<select id="nav"><option value="google">Google Maps</option><option value="apple">Apple Maps</option></select></label>
   </details>
   <details>
@@ -770,7 +771,7 @@ const $=id=>document.getElementById(id);
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 let uid=Date.now();
 let stops=store.get('stops',[]);
-let cfg=Object.assign({dep:'',svc:5,end:'any',nav:'google'},store.get('cfg',{}));
+let cfg=Object.assign({dep:'',svc:5,end:'any',nav:'google',opt:'time'},store.get('cfg',{}));
 let route=null, seq=0, timer;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
@@ -960,20 +961,20 @@ function best(D,mode){
   return o;
 }
 $('bOpt').onclick=async()=>{
-  const b=$('bOpt'),snap=stops.slice();b.disabled=true;b.textContent='Рахую…';
+  const b=$('bOpt'),snap=stops.slice(),byKm=cfg.opt==='dist';b.disabled=true;b.textContent='Рахую…';
   try{
-    const j=await osrm('/table/v1/driving/'+snap.map(s=>s.lon+','+s.lat).join(';')+'?annotations=duration');
+    const j=await osrm('/table/v1/driving/'+snap.map(s=>s.lon+','+s.lat).join(';')+'?annotations='+(byKm?'distance':'duration'));
     if(snap.length!==stops.length||snap.some((s,i)=>s!==stops[i]))toast('Список змінився, натисни ще раз');
-    else{const D=j.durations.map(r=>r.map(v=>v==null?1e9:v)),o=best(D,cfg.end);
+    else{const D=(byKm?j.distances:j.durations).map(r=>r.map(v=>v==null?1e9:v)),o=best(D,cfg.end);
       const len=a=>a.slice(1).reduce((c,k,i)=>c+D[a[i]][k],0)+(cfg.end==='back'?D[a[a.length-1]][0]:0);
       const save=len(snap.map((_,i)=>i))-len(o);
-      if(save<30)toast('Порядок уже оптимальний');
-      else{undoable('Коротше на '+dur(save));stops=o.map(i=>snap[i]);changed()}}
+      if(save<(byKm?100:30))toast('Маршрут уже найкоротший');
+      else{undoable('Коротше на '+(byKm?km(save):dur(save)));stops=o.map(i=>snap[i]);changed()}}
   }catch(e){toast('Не вдалося порахувати, спробуй ще раз')}
-  b.textContent='Оптимальний порядок';b.disabled=stops.length<3};
+  b.textContent='Створити найкоротший маршрут';b.disabled=stops.length<3};
 
 /* налаштування */
-for(const k of['dep','svc','end','nav']){$(k).value=cfg[k];$(k).onchange=()=>{cfg[k]=k==='svc'?Math.max(0,+$(k).value||0):$(k).value;store.set('cfg',cfg);k==='end'?changed():render()}}
+for(const k of['dep','svc','end','nav','opt']){$(k).value=cfg[k];$(k).onchange=()=>{cfg[k]=k==='svc'?Math.max(0,+$(k).value||0):$(k).value;store.set('cfg',cfg);k==='end'?changed():render()}}
 
 /* збережені списки */
 function lists(){const L=store.get('lists',{}),b=$('saved');b.textContent='';

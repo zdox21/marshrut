@@ -728,6 +728,7 @@ input,select,textarea{width:100%;min-height:44px;border:1px solid var(--line);bo
 .z{border-left:4px solid var(--warn);background:var(--card);border-radius:0 8px 8px 0;padding:8px 12px;font-size:15px}.z b,.z span{display:block}.z.late{border-color:var(--bad)}.z.late span{color:var(--bad);font-weight:600}.z.ok{border-color:var(--acc)}
 .car{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}.car .chk{flex:1;min-width:0;margin:0;padding:8px 0}.car .chk input{border-radius:50%}.nm small{display:block;color:var(--mute);font-size:14px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.late{color:var(--bad)}#carErr:empty{display:none}#carErr{margin-top:10px}
+.take{display:block;margin:6px 0;border-color:var(--acc);color:var(--acc);font-weight:600}
 #legend{color:var(--mute);font-size:14px;margin-top:12px}
 #tot{margin:10px 0 0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 12px;font-variant-numeric:tabular-nums}
 #tot[hidden]{display:none}
@@ -804,6 +805,7 @@ label>*{margin-top:4px;color:var(--ink)}
   <details id="garage">
     <summary>Мої буси</summary>
     <div id="cars"></div>
+    <label>Якщо бус не проходить<select id="busMode"><option value="warn">Лише попередити</option><option value="force">Самому об’їжджати</option></select></label>
     <div class="row"><button class="btn" id="carAdd">Додати бус</button></div>
     <form id="carF" hidden>
       <label>Назва<input id="c_name" type="text" maxlength="40" placeholder="Наприклад, Білий Sprinter" autocomplete="off"></label>
@@ -845,7 +847,7 @@ function numbered(a){if(a.some(s=>s.n===undefined))[...a].sort((x,y)=>x.id-y.id)
   const f=a.filter(s=>s.at);if(f.length&&!a[0].at){a[0].at=Math.min(...f.map(s=>s.at))-1;a[0].go=true}
   return a}
 let stops=numbered(store.get('stops',[]));
-let cfg=Object.assign({dep:'',svc:5,end:'any',nav:'google',opt:'time',fuel:'',price:'',cur:'CZK',prices:{},short:'5',noToll:false,noHw:false,cars:[],car:''},store.get('cfg',{}));
+let cfg=Object.assign({dep:'',svc:5,end:'any',nav:'google',opt:'time',fuel:'',price:'',cur:'CZK',prices:{},short:'5',noToll:false,noHw:false,cars:[],car:'',busMode:'warn'},store.get('cfg',{}));
 let route=null, seq=0, timer, sel=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
@@ -866,13 +868,18 @@ const num=x=>parseFloat(String(x).replace(',','.'))||0;
 const car=()=>cfg.cars.find(c=>c.id===cfg.car)||null;
 const sized=()=>{const c=car();return!!c&&['h','w','l','t'].some(k=>num(c[k]))};
 const special=()=>avoiding()||sized();
-function valhalla(path,body){
+const busWarn=()=>sized()&&cfg.busMode!=='force';
+const DIMS=['h','w','l','t'];
+/* keys: які розміри буса враховувати; без них маршрут звичайний */
+function valhalla(path,body,keys){
   const o={},c=car(),big=sized()&&num(c.t)>3.5,mode=big?'truck':'auto';
   if(cfg.noHw)o.use_highways=0;if(cfg.noToll)o.use_tolls=0;
+  keys=keys||(sized()&&!busWarn()?DIMS:[]);
+  if(big)Object.assign(o,{height:1.5,width:1.6,length:4,weight:1,axle_load:.5});
   if(sized()){
-    const h=num(c.h),w=num(c.w),l=num(c.l),t=num(c.t);
-    if(h)o.height=+(h+.1).toFixed(2);if(w)o.width=w;if(l)o.length=l;if(t)o.weight=t; /* 10 см запасу за висотою */
-    if(big){o.height=o.height||3.5;o.width=w||2.3;o.length=l||7;o.axle_load=+(t*.6).toFixed(1)}
+    const v=k=>keys.includes(k)?num(c[k]):0;
+    if(v('h'))o.height=+(v('h')+.1).toFixed(2);if(v('w'))o.width=v('w');if(v('l'))o.length=v('l'); /* 10 см запасу за висотою */
+    if(v('t')){o.weight=v('t');if(big)o.axle_load=+(v('t')*.6).toFixed(1)}
   }
   return getJSON('https://valhalla1.openstreetmap.de/'+path+'?json='+encodeURIComponent(JSON.stringify({...body,costing:mode,costing_options:{[mode]:o}})),25000);
 }
@@ -963,7 +970,7 @@ function drawMap(fit){
       g.alts.forEach((a,k)=>{if(k===g.k)return;
         L.polyline(a.line,{color:'#fff',weight:open?10:8,opacity:.9,interactive:false}).addTo(layer);
         L.polyline(a.line,{color:open?'#5f6b7a':'#8b95a3',weight:open?7:5,opacity:.95,interactive:false}).addTo(layer);
-        const ask=e=>{const d=el('div','ask');d.append(el('b',0,km(a.distance)+' · '+dur(a.duration)),el('span',0,'Порівняно з вибраною: '+versus(a,g)));
+        const ask=e=>{const d=el('div','ask');d.append(el('b',0,km(a.distance)+' · '+dur(a.duration)),el('span',0,'Порівняно з вибраною: '+versus(a,g)),el('span',0,{bad:'⚠ Бус може не проїхати',maybe:'Для буса не перевірено',ok:'Для буса підходить'}[a.bus]||''));
           const b=el('button','btn pri','Їхати цією дорогою');b.onclick=()=>choose(i,k);d.append(b);L.popup({closeButton:true,minWidth:190}).setLatLng(e.latlng).setContent(d).openOn(map)};
         L.polyline(a.line,{weight:26,opacity:0}).on('click',ask).addTo(layer);
         tag(g,a,k,'',open?1:2,ask);
@@ -971,6 +978,7 @@ function drawMap(fit){
       tag(g,g.alts[g.k],g.k,' cur',open?0:1,()=>{openLeg=g.key;render();drawMap(false)})});
     L.polyline(route.line,{color:'#fff',weight:9,opacity:.8,interactive:false}).addTo(layer);
     L.polyline(route.line,{color:'#1463d8',weight:6,opacity:.95,interactive:false}).addTo(layer);
+    route.legs.forEach((g,i)=>{if(i>=visited()-1&&g.bus==='bad')L.polyline(g.block||g.line,{color:'#d3261a',weight:7,opacity:.95,interactive:false}).addTo(layer)});
   }
   stops.forEach((s,i)=>L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',html:'<div class="pin'+(s.at?' done':'')+(s.id===sel?' sel':'')+'">'+(i+1)+'</div>',iconSize:[28,28]}),title:s.label,zIndexOffset:s.id===sel?1000:0}).on('click',()=>{if(s.id!==sel)select(s.id);const l=document.querySelector('#list li.sel');l&&l.scrollIntoView({block:'center'})}).addTo(layer));
   if(fit&&stops.length)map.fitBounds(L.latLngBounds(route?route.line:stops.map(s=>[s.lat,s.lon])).pad(.08),{maxZoom:15});
@@ -1054,11 +1062,16 @@ function render(){
     if(route&&route.avoid&&i>=v){const g=route.legs[i-1],w=[cfg.noHw&&g.hw&&'автобан',cfg.noToll&&g.toll&&'платна дорога'].filter(Boolean);
       if(w.length)tx.append(el('small','w','На цій ділянці все одно є '+w.join(' і ')))}
     const g=route&&!was&&i>=v&&route.legs[i-1];
+    if(g&&g.bus==='bad'){
+      tx.append(el('small','late','⚠ Бус може не проїхати'+(g.why&&g.why.length?': '+g.why.join(', '):'')+'. '+(g.block?'Обмеження десь на червоній ділянці':'Об’їзду не знайдено')));
+      const d=g.detour!=null&&g.alts[g.detour];if(d){const b=el('button','btn take','Об’їзд: '+versus(d,g));b.onclick=()=>choose(i-1,g.detour);tx.append(b)}
+    }
+    if(g&&g.bus==='maybe')tx.append(el('small','w','Цю дорогу для буса не перевірено, дивись на знаки'));
     if(g&&g.alts&&g.alts.length>1){
       const op=openLeg===g.key,b=el('button','roads',(g.own?'Дорогу вибрано. ':'')+(op?'Сховати дороги':'Інші дороги: '+(g.alts.length-1)));
       b.setAttribute('aria-expanded',op);b.onclick=()=>{openLeg=op?null:g.key;render();drawMap(false);if(!op)map.fitBounds(L.latLngBounds(g.alts.flatMap(a=>a.line)).pad(.08),{maxZoom:15})};tx.append(b);
       if(op){const bx=el('div','opts');g.alts.forEach((a,k)=>{const cur=k===g.k,o=el('button','opt'+(cur?' cur':''));
-        o.append(el('b',0,dur(a.duration)+' · '+km(a.distance)),el('span',0,cur?'✓ їдемо цією':versus(a,g)+(k===0?', найшвидша':'')));o.setAttribute('aria-pressed',cur);o.onclick=()=>{if(!cur||!g.own)choose(i-1,k)};bx.append(o)});
+        o.append(el('b',0,dur(a.duration)+' · '+km(a.distance)),el('span',0,(cur?'✓ їдемо цією':versus(a,g)+(k===0?', найшвидша':''))+({bad:'. ⚠ бус може не проїхати',maybe:'. Для буса не перевірено'}[a.bus]||'')));o.setAttribute('aria-pressed',cur);o.onclick=()=>{if(!cur||!g.own)choose(i-1,k)};bx.append(o)});
         if(g.own){const o=el('button','roads','Нехай вибирає програма');o.onclick=()=>choose(i-1,null);bx.append(o)}
         tx.append(bx)}
     }
@@ -1087,8 +1100,11 @@ function render(){
     else if(v<stops.length)t-=cfg.svc;
     const left=route.legs.slice(v-1),sumOf=k=>left.reduce((c,g)=>c+g[k],0);
     sm.append(...(left.length?[el('b',0,dur(sumOf('duration'))),el('b',0,km(sumOf('distance'))),el('span',0,(begun()?'лишилось, ':'')+(back?'повернення ':'остання зупинка ')+clock(t))]:[el('b',0,'Усе забрано')]));
-    if(sized()&&!route.lost)sm.append(el('span',0,'для: '+car().name));
-    if(route.lost)sm.append(el('span','late','Висоту й вагу буса НЕ враховано'));
+    if(sized()&&!route.lost){
+      const wait=busWarn()&&!route.legs[0].alts,bad=route.legs.slice(v-1).filter(g=>g.bus==='bad').length;
+      sm.append(el('span',bad?'late':0,wait?'Перевіряю дорогу для буса…':bad?'⚠ '+car().name+' може не проїхати, відрізків: '+bad:'для: '+car().name));
+    }
+    if(route.lost)sm.append(el('span','late','Висоту й вагу буса НЕ перевірено'));
     if(route.avoid&&avoiding())sm.append(el('span',0,'без '+[cfg.noHw&&'автобанів',cfg.noToll&&'платних доріг'].filter(Boolean).join(' і ')));
     if(late)sm.append(el('span','late','Спізнення: '+late+' '+(late===1?'адреса':late<5?'адреси':'адрес')));
   }else sm.append(el('span',0,stops.length>1?'Рахую маршрут…':'Маршрут з’явиться тут'));
@@ -1110,20 +1126,41 @@ function render(){
 const legCache=new Map(),pairKey=(a,b)=>[a,b].map(s=>(+s.lon).toFixed(5)+','+(+s.lat).toFixed(5)).join(';');
 let picks=store.get('picks',{}),openLeg=null,dragging=false;
 async function legAlts(a,b,av){
-  const key=pairKey(a,b),ck=key+(av?'V'+(cfg.noHw?'H':'')+(cfg.noToll?'T':'')+(sized()?JSON.stringify(['h','w','l','t'].map(k=>num(car()[k]))):''):'');
+  const key=pairKey(a,b),ck=key+(av?'V'+(cfg.noHw?'H':'')+(cfg.noToll?'T':'')+(sized()?cfg.busMode+JSON.stringify(['h','w','l','t'].map(k=>num(car()[k]))):''):'');
   let o=legCache.get(ck);if(o)return o;
   if(av){
-    const j=await valhalla('route',{locations:[ll(a),ll(b)],alternates:2,directions_type:'none',units:'kilometers'});
-    o=[j,...(j.alternates||[])].map(x=>{const l=x.trip.legs[0],m=l.summary;return{duration:m.time,distance:m.length*1000,hw:!!m.has_highway,toll:!!m.has_toll,line:shape(l.shape)}});
+    const body={locations:[ll(a),ll(b)],alternates:2,directions_type:'none',units:'kilometers'};
+    const parse=j=>[j,...(j.alternates||[])].map(x=>{const l=x.trip.legs[0],m=l.summary;return{duration:m.time,distance:m.length*1000,hw:!!m.has_highway,toll:!!m.has_toll,line:shape(l.shape)}});
+    o=parse(await valhalla('route',body));
+    if(busWarn())await checkBus(o,body,parse);
   }else o=(await osrm('/route/v1/driving/'+key+'?overview=full&geometries=geojson&alternatives=3')).routes.map(x=>({duration:x.duration,distance:x.distance,line:x.geometry.coordinates.map(c=>[c[1],c[0]])}));
   legCache.set(ck,o);await sleep(200);return o;
+}
+/* Той самий розрахунок з розмірами буса і без них. Якщо найкраща дорога змінилась, на звичайній є обмеження для буса. */
+const sameRoad=(a,b)=>Math.abs(a.distance-b.distance)<=20&&Math.abs(a.duration-b.duration)<=5;
+async function checkBus(o,body,parse){
+  let fit=[];
+  try{fit=parse(await valhalla('route',body,DIMS))}
+  catch(e){if(e.message!=='HTTP 400')throw e}
+  o.forEach((x,i)=>x.bus=fit.some(f=>sameRoad(f,x))?'ok':i?'maybe':'bad');
+  if(o[0].bus!=='bad')return;
+  const why=[],n={h:'висота',w:'ширина',l:'довжина',t:'маса'};
+  for(const k of DIMS)if(num(car()[k]))try{if(!sameRoad(parse(await valhalla('route',{...body,alternates:0},[k]))[0],o[0]))why.push(n[k])}catch(e){if(e.message==='HTTP 400')why.push(n[k])}
+  o[0].why=why;
+  if(fit[0]){
+    let d=o.findIndex(x=>sameRoad(x,fit[0]));if(d<0)d=o.push({...fit[0],bus:'ok'})-1;
+    o[0].detour=d;
+    /* ділянка звичайної дороги, якої немає в об'їзді */
+    const has=new Set(fit[0].line.map(p=>p[0].toFixed(5)+p[1].toFixed(5))),off=o[0].line.map((p,i)=>has.has(p[0].toFixed(5)+p[1].toFixed(5))?-1:i).filter(i=>i>=0);
+    if(off.length)o[0].block=o[0].line.slice(Math.max(0,off[0]-1),off[off.length-1]+2);
+  }
 }
 function pickIndex(alts,key,av){
   const p=picks[key];
   if(p){const k=alts.map((x,i)=>[Math.abs(x.distance-p[0])+Math.abs(x.duration-p[1])*10,i]).sort((x,y)=>x[0]-y[0])[0];if(k[0]<Math.max(400,p[0]*.03))return{k:k[1],own:true}}
   if(cfg.short==='0'||avoiding())return{k:0};
   const f=alts[0];let k=0;
-  alts.forEach((x,i)=>{const m=(x.duration-f.duration)/60;if(m<=5&&(f.distance-x.distance)/1000>=Math.max(1,m)&&x.distance<alts[k].distance)k=i});
+  alts.forEach((x,i)=>{const m=(x.duration-f.duration)/60;if(m<=5&&(f.distance-x.distance)/1000>=Math.max(1,m)&&x.distance<alts[k].distance&&(!x.bus||x.bus==='ok'))k=i});
   return{k};
 }
 async function refine(pts,my,av){
@@ -1226,7 +1263,7 @@ function changed(fit=true){
       route.lost=lost&&sized();
       render();drawMap(fit);
       const moved=map.getCenter(),z=map.getZoom();let f=null;
-      try{f=await refine(pts,my,!!route.avoid)}catch(e){if(my===seq)toast('Інші дороги зараз не завантажились')}
+      try{f=await refine(pts,my,!!route.avoid)}catch(e){if(my===seq){toast('Інші дороги зараз не завантажились');if(busWarn()){route.lost=true;render()}}}
       if(f&&my===seq){f.lost=route.lost;route=f;render();drawMap(fit&&map.getZoom()===z&&map.getCenter().distanceTo(moved)<30)}
     }catch(e){if(my===seq){$('sum').textContent='';$('msg').textContent='Не вдалося побудувати маршрут. Перевір інтернет і натисни сюди, щоб повторити.'}}
   },300);
@@ -1384,6 +1421,7 @@ $('carF').onsubmit=e=>{
   c.id=carEdit==='new'?'c'+(++uid):carEdit;
   cfg.cars=carEdit==='new'?cfg.cars.concat(c):cfg.cars.map(o=>o.id===c.id?c:o);cfg.car=c.id;store.set('cfg',cfg);carClose();carUI();changed(false);toast('Бус збережено і вибрано')};
 $('bCar').onclick=()=>{$('garage').open=true;if(!cfg.cars.length)carForm(null);$('garage').scrollIntoView({block:'start'})};
+$('busMode').value=cfg.busMode;$('busMode').onchange=()=>{cfg.busMode=$('busMode').value;store.set('cfg',cfg);changed(false)};
 carUI();
 
 /* для кожної валюти своя ціна, щоб число не переїхало в іншу валюту */
